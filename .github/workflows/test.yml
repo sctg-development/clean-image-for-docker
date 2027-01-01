@@ -1,0 +1,60 @@
+# Runs the action on a real runner: nothing else can tell what a runner contains.
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # "true": the default. "false": every group kept.
+        remove: ["true", "false"]
+    steps:
+      - uses: actions/checkout@v7
+      # A directory missing from the runner would prove nothing when it is missing after the cleaning.
+      - name: List the directories present before
+        run: |
+          for folder in /opt/hostedtoolcache /usr/local/lib/android /usr/share/dotnet /usr/share/java /home/linuxbrew; do
+            if [ -d "$folder" ]; then echo "$folder"; fi
+          done | tee "$RUNNER_TEMP/before.txt"
+          grep -q /opt/hostedtoolcache "$RUNNER_TEMP/before.txt"
+          grep -q /usr/local/lib/android "$RUNNER_TEMP/before.txt"
+      - name: Clean
+        id: clean
+        uses: ./
+        with:
+          remove-development-tools: ${{ matrix.remove }}
+          remove-browsers: ${{ matrix.remove }}
+          remove-databases: ${{ matrix.remove }}
+          remove-cloud-tools: ${{ matrix.remove }}
+          remove-testing-tools: ${{ matrix.remove }}
+          remove-documentation: ${{ matrix.remove }}
+          remove-android: ${{ matrix.remove }}
+          remove-cached-tools: ${{ matrix.remove }}
+          remove-sdk-directories: ${{ matrix.remove }}
+          show-top-packages: "false"
+      - name: Check the directories and the outputs
+        env:
+          REMOVE: ${{ matrix.remove }}
+          AFTER: ${{ steps.clean.outputs.space-after }}
+          SAVED: ${{ steps.clean.outputs.space-saved }}
+        run: |
+          echo "free: $AFTER GB, saved: $SAVED GB"
+          test -n "$AFTER"
+          test -n "$SAVED"
+          failed=0
+          while read -r folder; do
+            if [ "$REMOVE" = true ] && [ -d "$folder" ]; then echo "::error::$folder is still there"; failed=1; fi
+            if [ "$REMOVE" = false ] && [ ! -d "$folder" ]; then echo "::error::$folder was removed"; failed=1; fi
+          done < "$RUNNER_TEMP/before.txt"
+          exit "$failed"
